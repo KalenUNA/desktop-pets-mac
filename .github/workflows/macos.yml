@@ -1,0 +1,18 @@
+name: Verify macOS download
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify the public download on a Mac
+        run: |
+          ditto -x -k Desktop-Pets-macOS.zip "$RUNNER_TEMP/shipped"
+          app="$RUNNER_TEMP/shipped/Desktop Pets.app"
+          codesign --verify --strict --verbose=2 "$app"
+          lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/DesktopPets"
+          "$app/Contents/MacOS/DesktopPets" --smoke-test
+      - name: Rebuild from source
+        run: sh Build.sh
