@@ -1,5 +1,5 @@
 static BOOL checkCycle(PetView *pet, NSIndexSet *required) {
-    if(![pet.habitat start])return NO;
+    if(![pet.habitat start]){fprintf(stderr,"Activity did not start for pet %ld\n",(long)pet.kind);return NO;}
     NSMutableIndexSet *visited=[NSMutableIndexSet indexSet];
     NSPoint napAt=NSZeroPoint;BOOL sawNap=NO;
     for(int i=0;i<12000 && pet.habitat.phase!=NoActivity;i++){
@@ -13,7 +13,9 @@ static BOOL checkCycle(PetView *pet, NSIndexSet *required) {
         }
         [pet tick:.06];
     }
-    return pet.habitat.phase==NoActivity && [visited containsIndexes:required];
+    BOOL complete=pet.habitat.phase==NoActivity && [visited containsIndexes:required];
+    if(!complete)NSLog(@"Pet %ld stopped at phase %ld; visited %@; required %@",(long)pet.kind,(long)pet.habitat.phase,visited,required);
+    return complete;
 }
 static NSIndexSet *stages(NSArray<NSNumber *> *phases) {
     NSMutableIndexSet *set=[NSMutableIndexSet indexSet];for(NSNumber *p in phases)[set addIndex:p.unsignedIntegerValue];return set;

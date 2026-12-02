@@ -7,7 +7,7 @@ app="$work/Desktop Pets.app"
 contents="$app/Contents"
 mkdir -p "$contents/MacOS" "$contents/Resources"
 cp Info.plist "$contents/Info.plist"
-unzip -q Resources.zip -d "$contents/Resources"
+ditto -x -k Resources.zip "$contents/Resources"
 xcrun clang -Os -fobjc-arc -fblocks -arch arm64 -arch x86_64 -mmacosx-version-min=11.0 DesktopPets.m \
   -framework Cocoa -framework CoreGraphics -framework ImageIO -framework CoreFoundation -o "$contents/MacOS/DesktopPets"
 codesign --force --sign - "$app"
