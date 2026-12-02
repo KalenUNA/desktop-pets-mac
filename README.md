@@ -1,6 +1,8 @@
-# Desktop Pets for Mac (No AI API)
+# Desktop Pets for Mac (Limited Features) (No AI API)
 
 A dog, cat, crow, and mouse wander across your Mac desktop. This native macOS edition uses the Windows project's pixel art, footstep poses, and sounds. A dog appears at first launch.
+
+Food, toys, play between pets, and weather are currently available in the Windows edition.
 
 **[Download for Mac](https://github.com/KalenUNA/desktop-pets-mac/raw/refs/heads/main/Desktop-Pets-macOS.zip)** · [Windows edition](https://github.com/KalenUNA/desktop-pets)
 
@@ -19,9 +21,11 @@ A dog, cat, crow, and mouse wander across your Mac desktop. This native macOS ed
 
 The Mac app has an ad-hoc signature and has not been notarized by Apple. macOS may ask you to approve opening it. To build it yourself with Xcode Command Line Tools, run `sh Build.sh`.
 
-## Desktop Pets Mac 版（无AI接口）
+## Desktop Pets Mac 版（不完全功能）（无AI接口）
 
 小狗、小猫、乌鸦和老鼠会在 Mac 桌面上走动。首次启动只出现小狗，四只动物沿用 Windows 版的像素造型、步态和音效。
+
+食物、玩具、宠物之间的打闹和天气目前仅在 Windows 版提供。
 
 **[下载 Mac 版](https://github.com/KalenUNA/desktop-pets-mac/raw/refs/heads/main/Desktop-Pets-macOS.zip)** · [Windows 版](https://github.com/KalenUNA/desktop-pets)
 
