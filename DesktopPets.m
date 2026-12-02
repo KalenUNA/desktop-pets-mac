@@ -31,12 +31,19 @@ static NSPanel *panel(NSSize size) {
 static NSMenuItem *item(NSMenu *menu, NSString *title, id target, SEL action) {
     NSMenuItem *i=[menu addItemWithTitle:title action:action keyEquivalent:@""]; i.target=target; return i;
 }
+#import "HabitatTypes.h"
 @class PetView;
 @interface PetsApp : NSObject <NSApplicationDelegate,NSMenuDelegate>
 @property(strong) NSMutableDictionary<NSNumber *, PetView *> *pets;
 @property(strong) NSMutableSet<NSPanel *> *cards;
 @property(strong) NSMutableDictionary<NSString *, NSSound *> *sounds;
 @property(strong) NSStatusItem *status;
+@property(strong) NSMutableDictionary<NSNumber *,Habitat *> *habitats;
+@property(strong) NSImage *activityAtlas;
+@property(copy) NSArray<NSDictionary *> *finderIcons;
+@property BOOL finderBusy;
+- (void)readFinder;
+- (NSURL *)resource:(NSString *)file;
 @property(strong) NSTimer *timer;
 @property double lastTime;
 @property(copy) NSURL *dataDirectory;
@@ -61,6 +68,9 @@ typedef NS_ENUM(NSInteger, Motion) { Rest, Look, Walk, Sleep, Chase, Grip };
 @property(strong) NSPanel *overlay;
 @property(strong) NSImage *atlas;
 @property(strong) NSPanel *cargo;
+@property(strong) Habitat *habitat;
+- (void)goTo:(NSPoint)goal;
+- (NSPoint)mouth;
 @property NSInteger kind, tile, direction;
 @property Motion motion;
 @property double yaw,wait,distance,stepDistance,gripAge,pull;
@@ -90,7 +100,7 @@ typedef NS_ENUM(NSInteger, Motion) { Rest, Look, Walk, Sleep, Chase, Grip };
     if (event.clickCount==2) {
         PetView *nearest=nil; double best=INFINITY;
         for (PetView *pet in self.app.pets.allValues) {
-            if (pet.cargo || pet.dragging || pet.motion==Grip) continue;
+            if (pet.habitat.phase!=NoActivity || pet.cargo || pet.dragging || pet.motion==Grip) continue;
             NSPoint a=pet.overlay.frame.origin,b=self.window.frame.origin;
             double dist=hypot(a.x-b.x,a.y-b.y);
             if (dist<best) { best=dist;nearest=pet; }
@@ -112,8 +122,10 @@ typedef NS_ENUM(NSInteger, Motion) { Rest, Look, Walk, Sleep, Chase, Grip };
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
 - (void)drawRect:(NSRect)dirty {
     [NSGraphicsContext currentContext].imageInterpolation=NSImageInterpolationNone;
+    if([self.habitat drawInsteadOfPet])return;
     NSRect source=NSMakeRect(self.direction*96,(12-self.tile)*72,96,72);
     [self.atlas drawInRect:self.bounds fromRect:source operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:NO hints:nil];
+    [self.habitat drawOverPet];
 }
 - (NSPoint)mouth {
     NSRect f=self.overlay.frame;
@@ -124,6 +136,7 @@ typedef NS_ENUM(NSInteger, Motion) { Rest, Look, Walk, Sleep, Chase, Grip };
     ((CardView *)self.cargo.contentView).carrier=nil; self.cargo=nil;
 }
 - (void)reset {
+    [self.habitat cancel];
     self.motion=Rest; self.wait=1.2+randomUnit()*4; self.tile=0; self.distance=0; self.pull=0;
     [self leaveCargo]; [self setNeedsDisplay:YES];
 }
@@ -154,6 +167,7 @@ typedef NS_ENUM(NSInteger, Motion) { Rest, Look, Walk, Sleep, Chase, Grip };
         case 2:[self fetch:NO];break;
         case 3:[self fetch:YES];break;
         case 4:[self startChase];break;
+        case 6:[self.habitat start];break;
         case 5:[self.app play:(@[@"Bark",@"Mew",@"Caw",@"Squeak"])[self.kind]];break;
     }
 }
@@ -166,6 +180,8 @@ typedef NS_ENUM(NSInteger, Motion) { Rest, Look, Walk, Sleep, Chase, Grip };
         if(i==4 && ![[NSUserDefaults standardUserDefaults] boolForKey:@"tug"]) continue;
         item(m,names[i],self,@selector(menuAction:)).tag=i;
     }
+    if(![habDefaults() boolForKey:[NSString stringWithFormat:@"deny.%@",species()[self.kind]]])
+        item(m,[self.habitat actionName],self,@selector(menuAction:)).tag=6;
     [NSMenu popUpContextMenu:m withEvent:event forView:self];
 }
 - (void)mouseDown:(NSEvent *)event {
@@ -181,12 +197,15 @@ typedef NS_ENUM(NSInteger, Motion) { Rest, Look, Walk, Sleep, Chase, Grip };
 - (void)mouseUp:(NSEvent *)event { self.dragging=NO; }
 - (void)tick:(double)dt {
     if(self.dragging) return;
+    self.habitat.cooldown=MAX(0,self.habitat.cooldown-dt);
+    if([self.habitat animate:dt]) return;
     NSInteger before=self.tile,oldDir=self.direction;
     self.wait-=dt;
     NSRect f=self.overlay.frame;
     NSPoint cursor=NSEvent.mouseLocation;
     if(self.motion==Rest && self.wait<=0) {
         double n=randomUnit();
+        if(self.habitat.cooldown<=0 && n<.32 && [self.habitat start]) return;
         if(n<.11) [self nap:nil];
         else if(n<.17 && self.app.cards.count<4) [self fetch:NO];
         else if(n<.21 && [[NSUserDefaults standardUserDefaults] boolForKey:@"tug"] && NSPointInRect(cursor,screenAt(f.origin).frame)) [self startChase];
@@ -216,7 +235,7 @@ typedef NS_ENUM(NSInteger, Motion) { Rest, Look, Walk, Sleep, Chase, Grip };
             self.tile=fabs(delta)<.19?0:delta>0?2:1;
             if(self.wait<=0) self.motion=Walk;
         } else if(len<2) {
-            if(self.motion!=Chase) [self reset];
+            if(self.motion!=Chase && ![self.habitat arrived]) [self reset];
         } else {
             self.yaw+=clamp(delta,-4.8*dt,4.8*dt);
             self.direction=((int)llround(self.yaw*8/M_PI)%16+16)%16;
@@ -240,11 +259,12 @@ typedef NS_ENUM(NSInteger, Motion) { Rest, Look, Walk, Sleep, Chase, Grip };
         NSPoint anchor=NSMakePoint(mouth.x-(cos(self.yaw)<0?size.width:0),mouth.y-size.height*.8);
         [self.cargo setFrameOrigin:inside(anchor,size,screenAt(mouth).visibleFrame)];
     }
-    if(before!=self.tile || oldDir!=self.direction) [self setNeedsDisplay:YES];
+    if(self.habitat.phase!=NoActivity || before!=self.tile || oldDir!=self.direction) [self setNeedsDisplay:YES];
 }
 @end
 
-// Included in DesktopPets.m so the AppKit delegate and its views share declarations.
+#import "Habitats.inc"
+#import "HabitatChecks.inc"
 @implementation PetsApp
 - (NSURL *)resource:(NSString *)file {
     return [NSBundle.mainBundle.resourceURL URLByAppendingPathComponent:file];
@@ -252,6 +272,8 @@ typedef NS_ENUM(NSInteger, Motion) { Rest, Look, Walk, Sleep, Chase, Grip };
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
     NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
     [defaults registerDefaults:@{@"visible":@[@0],@"drag":@YES,@"sound":@YES,@"tug":@NO}];
+    self.habitats=[NSMutableDictionary dictionary];
+    self.activityAtlas=[[NSImage alloc] initWithContentsOfURL:[self resource:@"Sprites/Activities.png"]]; self.activityAtlas.size=NSMakeSize(48*96,4*72);
     self.pets=[NSMutableDictionary dictionary]; self.cards=[NSMutableSet set]; self.sounds=[NSMutableDictionary dictionary];
     NSURL *support=[NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject;
     BOOL smoke=[NSProcessInfo.processInfo.arguments containsObject:@"--smoke-test"];
@@ -275,6 +297,7 @@ typedef NS_ENUM(NSInteger, Motion) { Rest, Look, Walk, Sleep, Chase, Grip };
     menu.delegate=self;self.status.menu=menu;
     for(NSNumber *key in [defaults arrayForKey:@"visible"])
         if([key isKindOfClass:NSNumber.class] && key.integerValue>=0 && key.integerValue<4) [self show:key.integerValue];
+    if(!smoke && [habDefaults() boolForKey:@"useFinder"]) [self readFinder];
     if(smoke) [self performSelector:@selector(smokeTest) withObject:nil afterDelay:.1];
 }
 - (void)smokeTest {
@@ -303,6 +326,9 @@ typedef NS_ENUM(NSInteger, Motion) { Rest, Look, Walk, Sleep, Chase, Grip };
             [self drop:picture];
         } else ok=NO;
     }
+    BOOL habitatOK=habitatChecks(self);
+    fprintf(stderr,"Four habitat sequences, retrieval, rest, retention and interruption: %s\n",habitatOK?"PASS":"FAIL");
+    ok=ok && habitatOK;
     [self menuNeedsUpdate:self.status.menu];ok=ok && self.status.menu.numberOfItems>=10 && self.cards.count==0;
     [NSFileManager.defaultManager removeItemAtURL:self.dataDirectory error:nil];
     fprintf(stderr,"Desktop Pets native smoke test: %s\n",ok?"PASS":"FAIL");
@@ -319,6 +345,9 @@ typedef NS_ENUM(NSInteger, Motion) { Rest, Look, Walk, Sleep, Chase, Grip };
     NSPoint start=NSMakePoint(NSMidX(a)+(randomUnit()-.5)*a.size.width*.55,NSMidY(a)+(randomUnit()-.5)*a.size.height*.55);
     [pet.overlay setFrameOrigin:inside(start,pet.bounds.size,a)]; [pet reset];[pet.overlay orderFrontRegardless];
     self.pets[@(kind)]=pet;
+    Habitat *h=self.habitats[@(kind)];
+    if(!h){h=[Habitat new];h.kind=kind;h.pieces=[NSMutableArray array];[h loadProgress];self.habitats[@(kind)]=h;}
+    h.pet=pet;pet.habitat=h;h.cooldown=18+randomUnit()*26;[h refresh];
     if(!self.timer) {
         self.lastTime=NSProcessInfo.processInfo.systemUptime;
         self.timer=[NSTimer timerWithTimeInterval:1./24 target:self selector:@selector(tick:) userInfo:nil repeats:YES];
@@ -334,7 +363,7 @@ typedef NS_ENUM(NSInteger, Motion) { Rest, Look, Walk, Sleep, Chase, Grip };
     NSNumber *key=@(sender.tag);
     PetView *pet=self.pets[key];
     if(pet) {
-        [pet reset];[pet.overlay orderOut:nil];pet.overlay.contentView=nil;[pet.overlay close];pet.overlay=nil;
+        [pet reset];[pet.habitat.landmark orderOut:nil];pet.habitat.pet=nil;[pet.overlay orderOut:nil];pet.overlay.contentView=nil;[pet.overlay close];pet.overlay=nil;
         [self.pets removeObjectForKey:key];
     } else [self show:sender.tag];
     [NSUserDefaults.standardUserDefaults setObject:self.pets.allKeys forKey:@"visible"];
@@ -345,7 +374,7 @@ typedef NS_ENUM(NSInteger, Motion) { Rest, Look, Walk, Sleep, Chase, Grip };
         NSRect f=w.frame; NSScreen *s=screenAt(NSMakePoint(NSMidX(f),NSMidY(f)));
         if(s) [w setFrameOrigin:inside(f.origin,f.size,s.visibleFrame)];
     }
-    for(PetView *p in self.pets.allValues) [p reset];
+    for(PetView *p in self.pets.allValues) { [p reset]; [p.habitat refresh]; }
 }
 - (void)play:(NSString *)cue {
     if(![NSUserDefaults.standardUserDefaults boolForKey:@"sound"])return;
@@ -428,6 +457,7 @@ typedef NS_ENUM(NSInteger, Motion) { Rest, Look, Walk, Sleep, Chase, Grip };
     if([key isEqual:@"tug"] && ![d boolForKey:key])
         for(PetView *pet in self.pets.allValues) if(pet.motion==Grip || pet.motion==Chase) [pet reset];
 }
+#import "HabitatSettings.inc"
 - (void)language:(id)sender { [NSUserDefaults.standardUserDefaults setObject:label(@"zh",@"en") forKey:@"language"]; }
 - (void)openData:(id)sender { [NSWorkspace.sharedWorkspace openURL:self.dataDirectory]; }
 - (void)menuNeedsUpdate:(NSMenu *)menu {
@@ -436,6 +466,7 @@ typedef NS_ENUM(NSInteger, Motion) { Rest, Look, Walk, Sleep, Chase, Grip };
         NSMenuItem *v=item(menu,petName(i),self,@selector(toggle:));v.tag=i;v.state=self.pets[@(i)]?NSControlStateValueOn:NSControlStateValueOff;
     }
     [menu addItem:NSMenuItem.separatorItem];
+    [self addHabitatMenus:menu];
     NSArray *options=@[@[@"drag",label(@"Drag pets",@"拖动桌宠")],@[@"tug",label(@"Let pets grab the pointer",@"允许桌宠叼鼠标")],@[@"sound",label(@"Sound",@"声音")]];
     for(NSArray *o in options) { NSMenuItem *v=item(menu,o[1],self,@selector(setting:));v.representedObject=o[0];v.state=[NSUserDefaults.standardUserDefaults boolForKey:o[0]]?NSControlStateValueOn:NSControlStateValueOff; }
     item(menu,label(@"Choose photo folder…",@"选择图片文件夹…"),self,@selector(pickFolder:));

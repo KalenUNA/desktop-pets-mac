@@ -6,6 +6,7 @@ using System.IO;
 namespace DeskTrio {
     // Compile with the Windows sources so every pose uses the production painter and foot solver.
     sealed partial class Pet {
+        public void PrepareBurrowFrame() { holeOnLeft = true; holeHeight = .30; HasHole = true; }
         public void AdvanceSprite(double angle) {
             const double dt = 1.0 / 60;
             speed = 80;
@@ -27,6 +28,23 @@ namespace DeskTrio {
         static void Main(string[] args) {
             Directory.CreateDirectory(args[0]);
             using (var painter = new Painter()) {
+                using (var poses = new Bitmap(Width * 48, Height * 4)) {
+                    for (int row = 0; row < 4; row++) {
+                        bool rat = row == 3;
+                        var p = new Pet(rat ? PetKind.Rat : PetKind.Dog, new V(rat ? 59 : 300, rat ? 305 : 300), 1);
+                        p.Body = p.Head = rat ? Math.PI : 0;
+                        foreach (var foot in p.Feet) { foot.Pos = p.Attach(foot.Offset.X, foot.Offset.Y, 0); foot.Yaw = p.Body; }
+                        p.PrepareBurrowFrame();
+                        p.HabitatProp = p.Pos + new V(22, 1);
+                        p.Act = new[] { HabitatAct.Bury, HabitatAct.Unbury, HabitatAct.Chew, HabitatAct.EnterHole }[row];
+                        p.Job = Job.Habitat; p.Phase = Phase.AtTarget;
+                        for (int frame = 0; frame < 48; frame++) {
+                            p.Time = frame / 47.0 * new[] { Pet.FinishBury, 2.1, 3.0, Pet.DiveTime }[row];
+                            DrawFrame(poses, painter, p, frame, row);
+                        }
+                    }
+                    poses.Save(Path.Combine(args[0], "Activities.png"), ImageFormat.Png);
+                }
                 foreach (PetKind kind in Enum.GetValues(typeof(PetKind))) {
                     using (var sheet = new Bitmap(Width * 16, Height * 13)) {
                         for (int dir = 0; dir < 16; dir++) {
