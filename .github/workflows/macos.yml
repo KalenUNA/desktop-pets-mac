@@ -15,5 +15,16 @@ jobs:
           codesign --verify --strict --verbose=2 "$app"
           lipo "$app/Contents/MacOS/DesktopPets" -verify_arch arm64 x86_64
           "$app/Contents/MacOS/DesktopPets" --smoke-test
-      - name: Rebuild from source
-        run: sh Build.sh
+      - name: Rebuild and exercise the new version
+        run: |
+          sh Build.sh
+          ditto -x -k Desktop-Pets-macOS.zip "$RUNNER_TEMP/rebuilt"
+          app="$RUNNER_TEMP/rebuilt/Desktop Pets.app"
+          codesign --verify --strict "$app"
+          lipo "$app/Contents/MacOS/DesktopPets" -verify_arch arm64 x86_64
+          "$app/Contents/MacOS/DesktopPets" --smoke-test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macOS-universal
+          path: Desktop-Pets-macOS.zip
+          retention-days: 5
